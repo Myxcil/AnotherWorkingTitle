@@ -3,20 +3,27 @@
 #pragma once
 
 #include "LlamaDataTypes.h"
+#include "LlamaMarkdownSplitter.h"
+#include "LlamaMediaCaptureTypes.h"
 #include "CoreMinimal.h"
+#include "Containers/Queue.h"
+#include "HAL/ThreadSafeBool.h"
+#include "HAL/ThreadSafeCounter.h"
+#include "Containers/Ticker.h"
 
 
 /** 
 * C++ native wrapper in Unreal styling for Llama.cpp with threading and callbacks. Embed in final place
 * where it should be used e.g. ActorComponent, UObject, or Subsystem subclass.
 */
-class LLAMACORE_API FLlamaNative
+class LLAMACORE_API FLlamaNative : public ILlamaAudioConsumer
 {
 public:
 
 	//Callbacks
 	TFunction<void(const FString& Token)> OnTokenGenerated;
 	TFunction<void(const FString& Partial)> OnPartialGenerated;		//usually considered sentences, good for TTS.
+	TFunction<void(const FString& Partial, EMarkdownStreamState State)> OnMarkdownPartialGenerated; //markdown-aware partials
 	TFunction<void(const FString& Response)> OnResponseGenerated;	//per round
 	TFunction<void(int32 TokensProcessed, EChatTemplateRole ForRole, float Speed)> OnPromptProcessed;	//when an inserted prompt has finished processing (non-generation prompt)
 	TFunction<void()> OnGenerationStarted;
@@ -33,12 +40,21 @@ public:
 	bool IsModelLoaded();
 
 	//Prompt input
-	void InsertTemplatedPrompt(const FLlamaChatPrompt& Prompt, 
+	void InsertTemplatedPrompt(const FLlamaChatPrompt& Prompt,
 		TFunction<void(const FString& Response)>OnResponseFinished = nullptr);
-	void InsertRawPrompt(const FString& Prompt, bool bGenerateReply = true, 
+	void InsertMultimodalPrompt(const FLlamaMultimodalPrompt& Prompt,
+		TFunction<void(const FString& Response)>OnResponseFinished = nullptr);
+	void InsertRawPrompt(const FString& Prompt, bool bGenerateReply = true,
 		TFunction<void(const FString& Response)>OnResponseFinished = nullptr);
 	void ImpersonateTemplatedPrompt(const FLlamaChatPrompt& Prompt);
 	void ImpersonateTemplatedToken(const FString& Token, EChatTemplateRole Role = EChatTemplateRole::Assistant, bool bEoS = false);
+
+	/** Wipe KV+message state and re-ingest the supplied chat history so the local model's KV cache
+	 *  reflects that conversation. No reply is generated. Useful for save-game restore, branching
+	 *  dialogue, and remote->local backend sync in FLlamaDualBackend.
+	 *  Runs on a BG task; OnDone fires on the game thread once GT model state has been synced. */
+	void RebuildContextFromHistory(const FStructuredChatHistory& History,
+		TFunction<void()> OnDone = nullptr);
 	bool IsGenerating();
 	void StopGeneration();
 	void ResumeGeneration();
@@ -54,6 +70,7 @@ public:
 
 	//Context change - not yet implemented
 	void ResetContextHistory(bool bKeepSystemPrompt = false);	//full reset
+	void UpdateSamplingParams(const FLLMSamplingParams& Sampling);	//swap sampling/grammar without reloading; keeps history
 	void RemoveLastUserInput();		//chat rollback to undo last user input
 	void RemoveLastReply();		//chat rollback to undo last assistant input.
 	void RegenerateLastReply(); //removes last reply and regenerates (changing seed?)
@@ -68,10 +85,34 @@ public:
 
 	FString WrapPromptForRole(const FString& Text, EChatTemplateRole Role, const FString& OverrideTemplate, bool bAddAssistantBoS = false);
 
+	//Multimodal queries
+	bool IsMultimodalLoaded();
+	bool SupportsVision();
+	bool SupportsAudio();
+	int32 GetAudioSampleRate();
+
 	//Embedding mode
 
-	//Embed a prompt and return the embeddings
+	//Embed a prompt and return the embeddings (single pooled vector of length GetEmbeddingDimension()).
 	void GetPromptEmbeddings(const FString& Text, TFunction<void(const TArray<float>& Embeddings, const FString& SourceText)>OnEmbeddings = nullptr);
+
+	//Sequentially embed N prompts on the BG thread, emitting once per text. The OnAllEmbeddings
+	//callback (if provided) fires once on the GT after every input has been processed, with results
+	//in input order. Useful for ingesting a corpus into a vector store.
+	void GetPromptEmbeddingsBatch(const TArray<FString>& Texts,
+		TFunction<void(const TArray<float>& Embeddings, const FString& SourceText)>OnEmbeddings = nullptr,
+		TFunction<void(const TArray<TArray<float>>& AllEmbeddings, const TArray<FString>& AllSourceTexts)>OnAllEmbeddings = nullptr);
+
+	//Embedding dimension of the loaded model. 0 if no embedding model is loaded. Safe to call from GT.
+	int32 GetEmbeddingDimension() const;
+
+	// ILlamaAudioConsumer — segments arrive directly on capture BG thread
+	virtual void OnAudioSegment(const FLlamaAudioSegment& Segment) override;
+
+	/** Text prompt template to use when auto-processing audio from an audio capture source.
+	 *  The audio data is inserted as <__media__> automatically. */
+	FString AudioPromptTemplate = TEXT("<__media__>\nRespond to what was said.");
+	EChatTemplateRole AudioPromptRole = EChatTemplateRole::User;
 
 	FLlamaNative();
 	~FLlamaNative();
@@ -100,6 +141,9 @@ protected:
 	//BG State - do not read/write on GT
 	FString CombinedPieceText;	//accumulates tokens into full string during per-token inference.
 	FString CombinedTextOnPartialEmit; //state needed to check if on finish we've emitted all partials (broken grammar).
+
+	// Markdown stream splitter state (BG thread only). Shared helper, also used by FLlamaDualBackend.
+	FLlamaMarkdownSplitter MdSplitter;
 
 	//Threading
 	void StartLLMThread();

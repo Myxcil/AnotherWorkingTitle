@@ -4,50 +4,65 @@
 
 #include "CoreMinimal.h"
 #include "Components/ActorComponent.h"
+#include "Engine/Texture2D.h"
 #include "LlamaDataTypes.h"
+#include "Remote/LlamaRemoteTypes.h"
+
+class ULlamaAudioCaptureComponent;
+class FLlamaDualBackend;
 
 #include "LlamaComponent.generated.h"
 
-/** 
-* Actor component API access to LLM. Each component wraps its own Model and context state, allows for multiple parallel LLMs.
-* Inherits lifetime from parent, typically in a system-type actor that means it will unload on level exit. If you wish to have
-* an LLM that survives level transitions, consider using LlamaSubsystem.
-*/
+/**
+ * Unified actor-component LLM API. Drives a local FLlamaNative backend by default; flip
+ * `bUseRemote` (or call SetUseRemote(true)) to route the same Blueprint surface through an
+ * OpenAI-compatible HTTP endpoint (e.g. llama-server, LM Studio, Ollama, vLLM, OpenAI).
+ *
+ * The local and remote backends share state (chat history, model params, multimodal blobs)
+ * via FLlamaDualBackend, so toggling at runtime preserves the conversation — going local
+ * ↔ remote rebuilds the destination's KV cache (or chat-message replay) lazily on the next
+ * Insert*. Same delegates fire on both paths: OnTokenGenerated, OnPartialGenerated,
+ * OnMarkdownPartialGenerated, OnResponseGenerated, OnEmbeddings, etc.
+ *
+ * Lifetime is the actor's. For a level-spanning singleton, use ULlamaSubsystem instead —
+ * it exposes the same Blueprint surface backed by the same FLlamaDualBackend.
+ */
 UCLASS(Category = "LLM", BlueprintType, meta = (BlueprintSpawnableComponent))
 class LLAMACORE_API ULlamaComponent : public UActorComponent
 {
     GENERATED_BODY()
 public:
-    ULlamaComponent(const FObjectInitializer &ObjectInitializer);
-    ~ULlamaComponent();
+    ULlamaComponent(const FObjectInitializer& ObjectInitializer);
+    virtual ~ULlamaComponent();
 
     virtual void Activate(bool bReset) override;
     virtual void Deactivate() override;
-    virtual void TickComponent(float DeltaTime,
-                                ELevelTick TickType,
-                                FActorComponentTickFunction* ThisTickFunction) override;
+    virtual void TickComponent(float DeltaTime, ELevelTick TickType,
+                               FActorComponentTickFunction* ThisTickFunction) override;
 
-    //Main callback, updates for each token generated
+    // ── Streaming + lifecycle delegates ──────────────────────────────────────
+
     UPROPERTY(BlueprintAssignable)
     FOnTokenGeneratedSignature OnTokenGenerated;
 
-    //Only called when full response has been received (EOS/etc). Usually bandwidth bound operation, TPS given for TGS.
     UPROPERTY(BlueprintAssignable)
     FOnResponseGeneratedSignature OnResponseGenerated;
 
-    //Response split by punctuation emit e.g. sentence level emits. Useful for speech generation type tasks.
     UPROPERTY(BlueprintAssignable)
     FOnPartialSignature OnPartialGenerated;
 
-    //Usually processing bound operation; TPS given for PPS
+    UPROPERTY(BlueprintAssignable)
+    FOnMarkdownPartialSignature OnMarkdownPartialGenerated;
+
     UPROPERTY(BlueprintAssignable)
     FOnPromptProcessedSignature OnPromptProcessed;
 
-    //Requires embedding mode, results are suitable for RAG type ops
     UPROPERTY(BlueprintAssignable)
     FOnEmbeddingsSignature OnEmbeddings;
 
-    //Whenever the model stops generating
+    UPROPERTY(BlueprintAssignable)
+    FOnEmbeddingsBatchSignature OnAllEmbeddingsGenerated;
+
     UPROPERTY(BlueprintAssignable)
     FOnEndOfStreamSignature OnEndOfStream;
 
@@ -57,27 +72,53 @@ public:
     UPROPERTY(BlueprintAssignable)
     FModelNameSignature OnModelLoaded;
 
-    //Catch internal errors
     UPROPERTY(BlueprintAssignable)
     FOnErrorSignature OnError;
 
-    //Modify these before loading model to apply settings
+    // ── Shared params / state ────────────────────────────────────────────────
+
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LLM Model Component")
     FLLMModelParams ModelParams;
 
-    //This state gets updated typically after every response
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LLM Model Component")
     FLLMModelState ModelState;
 
-    //Settings
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LLM Model Component")
     bool bDebugLogModelOutput = false;
 
-    //toggle to pay copy cost or not, default true
     UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LLM Model Component")
     bool bSyncPromptHistory = true;
 
-    //loads model from ModelParams. If bForceReload it will force the model to reload even if already loaded.
+    /** When true (default), a remote→local toggle whose chat-history prefix matches the local
+     *  KV cache appends only the new messages instead of full-replaying the entire history.
+     *  Hash-verified — falls back to full rebuild on prefix divergence. Flip to false to force
+     *  full rebuild on every sync (slower but bulletproof). */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LLM Model Component")
+    bool bUseIncrementalKVSyncOnToggle = true;
+
+    /** When true AND bUseRemote is on at LoadModel time, also silently warm-load the local
+     *  backend so SetUseRemote(false) doesn't pay the multi-second model-load cost later.
+     *  Default false (don't burn VRAM unless you specifically expect to swap). Only used in
+     *  remote-active configurations — local-active always loads the local model as normal. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LLM Remote",
+              meta = (EditCondition = "bUseRemote", EditConditionHides))
+    bool bPreloadLocalWhenRemote = false;
+
+    // ── Remote routing (defaults to false; local-first) ──────────────────────
+
+    /** When true, inference is routed through the remote HTTP endpoint defined in `Endpoint`.
+     *  Read-only in editor — flip via SetUseRemote() so toggle side effects (stream cancel,
+     *  slot erase, history sync) run. */
+    UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = "LLM Remote")
+    bool bUseRemote = false;
+
+    /** OpenAI-compatible HTTP endpoint config. Used only when bUseRemote is true. */
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LLM Remote",
+              meta = (EditCondition = "bUseRemote", EditConditionHides))
+    FLlamaRemoteEndpoint Endpoint;
+
+    // ── Loading ──────────────────────────────────────────────────────────────
+
     UFUNCTION(BlueprintCallable, Category = "LLM Model Component")
     void LoadModel(bool bForceReload = true);
 
@@ -85,66 +126,143 @@ public:
     void UnloadModel();
 
     UFUNCTION(BlueprintPure, Category = "LLM Model Component")
-    bool IsModelLoaded();
+    bool IsModelLoaded() const;
 
+    /** Toggle local↔remote at runtime. See FLlamaDualBackend::SetUseRemote for semantics. */
+    UFUNCTION(BlueprintCallable, Category = "LLM Remote")
+    void SetUseRemote(bool bNewUseRemote);
 
-    //Clears the prompt, allowing a new context - optionally keeping the initial system prompt
+    UFUNCTION(BlueprintPure, Category = "LLM Remote")
+    bool IsUsingRemote() const { return bUseRemote; }
+
+    // ── Chat / inference ─────────────────────────────────────────────────────
+
     UFUNCTION(BlueprintCallable, Category = "LLM Model Component")
     void ResetContextHistory(bool bKeepSystemPrompt = false);
 
-    //removes what the LLM replied
+    /** Swap sampling params (temperature, penalties, grammar...) on the loaded model without
+     *  reloading it or touching the conversation. Also updates ModelParams for future loads. */
+    UFUNCTION(BlueprintCallable, Category = "LLM Model Component")
+    void UpdateSamplingParams(const FLLMSamplingParams& Sampling);
+
+    UFUNCTION(BlueprintCallable, Category = "LLM Model Component")
+    void RebuildContextFromHistory(const FStructuredChatHistory& History);
+
     UFUNCTION(BlueprintCallable, Category = "LLM Model Component")
     void RemoveLastAssistantReply();
 
-    //removes what you said and what the LLM replied
     UFUNCTION(BlueprintCallable, Category = "LLM Model Component")
     void RemoveLastUserInput();
 
-    //fine-grained removal, may desync history
     UFUNCTION(BlueprintCallable, Category = "LLM Model Component")
     void RemoveLastNTokens(int32 TokenCount = 1);
 
-    //Main input function
     UFUNCTION(BlueprintCallable, Category = "LLM Model Component")
-    void InsertTemplatedPrompt(UPARAM(meta=(MultiLine=true)) const FString& Text, EChatTemplateRole Role = EChatTemplateRole::User, bool bAddAssistantBOS = false, bool bGenerateReply = true);
+    void InsertTemplatedPrompt(UPARAM(meta=(MultiLine=true)) const FString& Text,
+                               EChatTemplateRole Role = EChatTemplateRole::User,
+                               bool bAddAssistantBOS = false, bool bGenerateReply = true,
+                               UPARAM(meta=(MultiLine=true)) const FString& AssistantPrefill = TEXT(""));
 
     UFUNCTION(BlueprintCallable, Category = "LLM Model Component")
     void InsertTemplatedPromptStruct(const FLlamaChatPrompt& ChatPrompt);
 
-    //does not apply formatting before running inference
     UFUNCTION(BlueprintCallable, Category = "LLM Model Component")
     void InsertRawPrompt(UPARAM(meta = (MultiLine = true)) const FString& Text, bool bGenerateReply = true);
 
-    //Typically as user, this pretends the input was generated in history and all downstream functions should trigger. KV-cache won't be updated if no models are loaded.
     UFUNCTION(BlueprintCallable, Category = "LLM Model Component - Impersonation via External API")
     void ImpersonateTemplatedPrompt(const FLlamaChatPrompt& ChatPrompt);
 
-    //Use this to feed external model inference through our loop (e.g. as assistant tokens are generated), it will pretend the output was generated locally downstream.
     UFUNCTION(BlueprintCallable, Category = "LLM Model Component - Impersonation via External API")
-    void ImpersonateTemplatedToken(const FString& Token, EChatTemplateRole Role = EChatTemplateRole::Assistant, bool bIsEndOfStream = false);
+    void ImpersonateTemplatedToken(const FString& Token, EChatTemplateRole Role = EChatTemplateRole::Assistant,
+                                   bool bIsEndOfStream = false);
 
-    //if you want to manually wrap prompt, if template is empty string, default model template is applied. NB: this function should be thread safe, but this has not be thoroughly tested.
     UFUNCTION(BlueprintPure, Category = "LLM Model Component")
     FString WrapPromptForRole(const FString& Text, EChatTemplateRole Role, const FString& OverrideTemplate);
 
-    //Force stop generating new tokens
     UFUNCTION(BlueprintCallable, Category = "LLM Model Component")
     void StopGeneration();
 
     UFUNCTION(BlueprintCallable, Category = "LLM Model Component")
     void ResumeGeneration();
 
-    //Obtain the currently formatted context
     UFUNCTION(BlueprintPure, Category = "LLM Model Component")
     FString RawContextHistory();
 
     UFUNCTION(BlueprintPure, Category = "LLM Model Component")
     FStructuredChatHistory GetStructuredChatHistory();
 
-    //This function requires embedding mode or it will not run
+    // ── Multimodal ───────────────────────────────────────────────────────────
+
+    UFUNCTION(BlueprintCallable, Category = "LLM Model Component - Multimodal")
+    void InsertTemplateImagePrompt(UTexture2D* Image, const FString& Text,
+                                   EChatTemplateRole Role = EChatTemplateRole::User,
+                                   bool bAddAssistantBOS = false, bool bGenerateReply = true);
+
+    UFUNCTION(BlueprintCallable, Category = "LLM Model Component - Multimodal")
+    void InsertTemplateImagePromptFromFile(const FString& ImagePath, const FString& Text,
+                                           EChatTemplateRole Role = EChatTemplateRole::User,
+                                           bool bAddAssistantBOS = false, bool bGenerateReply = true);
+
+    UFUNCTION(BlueprintCallable, Category = "LLM Model Component - Multimodal")
+    void InsertTemplateAudioPrompt(const TArray<float>& PCMAudio, const FString& Text,
+                                   EChatTemplateRole Role = EChatTemplateRole::User,
+                                   bool bAddAssistantBOS = false, bool bGenerateReply = true);
+
+    UFUNCTION(BlueprintCallable, Category = "LLM Model Component - Multimodal")
+    void InsertMultimodalPrompt(const FLlamaMultimodalPrompt& Prompt);
+
+    UFUNCTION(BlueprintPure, Category = "LLM Model Component - Multimodal")
+    bool IsMultimodalLoaded() const;
+
+    UFUNCTION(BlueprintPure, Category = "LLM Model Component - Multimodal")
+    bool SupportsVision() const;
+
+    UFUNCTION(BlueprintPure, Category = "LLM Model Component - Multimodal")
+    bool SupportsAudio() const;
+
+    UFUNCTION(BlueprintPure, Category = "LLM Model Component - Multimodal")
+    int32 GetAudioSampleRate() const;
+
+    // ── Audio capture wiring ─────────────────────────────────────────────────
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LLM Model Component - Audio Capture")
+    ULlamaAudioCaptureComponent* AudioSource = nullptr;
+
+    UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "LLM Model Component - Audio Capture")
+    FString AudioPromptTemplate = TEXT("<__media__>\nRespond to what was said.");
+
+    UFUNCTION(BlueprintCallable, Category = "LLM Model Component - Audio Capture")
+    void SetAudioPromptTemplate(const FString& NewTemplate);
+
+    // ── Embedding ────────────────────────────────────────────────────────────
+
     UFUNCTION(BlueprintCallable, Category = "LLM Model Embedding Mode")
     void GeneratePromptEmbeddingsForText(const FString& Text);
 
-private:
-    class FLlamaNative* LlamaNative;
+    UFUNCTION(BlueprintCallable, Category = "LLM Model Embedding Mode")
+    void GeneratePromptEmbeddingsForTexts(const TArray<FString>& Texts);
+
+    UFUNCTION(BlueprintPure, Category = "LLM Model Embedding Mode")
+    int32 GetEmbeddingDimension() const;
+
+    /** C++ helper for tools (URagStore etc.) that need exclusive callbacks. */
+    void EmbedTextsAsync(const TArray<FString>& Texts,
+        TFunction<void(const TArray<TArray<float>>&, const TArray<FString>&)> OnDone);
+
+    // ── Native escape hatch (advanced) ───────────────────────────────────────
+
+    /** Direct access to the underlying dual-backend for advanced consumers. */
+    FLlamaDualBackend* GetBackend() const { return Backend; }
+
+protected:
+    /** Owns the FLlamaNative + remote client and contains every dual-routing state machine.
+     *  Created in the component constructor; deleted in the destructor. */
+    FLlamaDualBackend* Backend = nullptr;
+
+    void WireBackendCallbacks();
+
+    /** Push current ModelParams / Endpoint / behavior toggles down into the backend.
+     *  Called from every public mutator before delegating, so the backend always sees
+     *  the latest values at the moment of action. */
+    void SyncBackendConfig();
 };
