@@ -11,7 +11,7 @@ class UGoalIdle : public UAbstractGoal
 
 public:
 	//----------------------------------------------------------------------------------------------------------------------------------------------------
-	virtual float Evaluate(IAgent& Agent) const override;
+	virtual float EvaluatePriority(IAgent& Agent) const override;
 	virtual bool Init(IAgent& Agent, FWorldState& WorldState, const bool bIsPlanning) const override;
 	virtual void DeInit(IAgent& Agent, bool bIsSuccess) const override;
 };

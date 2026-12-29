@@ -86,30 +86,24 @@ void FEmotionSummary::Evaluate(const FEmotionalState& EmotionalState, const FEmo
 	FearAnger = EvaluateEmotion(EmotionalState.FearAnger, EmotionalThresholds.Fear, EmotionalThresholds.Anger);
 	SurpriseAnticipation = EvaluateEmotion(EmotionalState.SurpriseAnticipation, EmotionalThresholds.Surprise, EmotionalThresholds.Anticipation);
 
-	if (FMath::Abs(static_cast<int32>(JoySadness)) >= FMath::Abs(static_cast<int32>(TrustDisgust)) &&
-		FMath::Abs(static_cast<int32>(JoySadness)) >= FMath::Abs(static_cast<int32>(FearAnger)) &&
-		FMath::Abs(static_cast<int32>(JoySadness)) >= FMath::Abs(static_cast<int32>(SurpriseAnticipation)))
+	// Strongest emotion is the one farthest away from neutral
+	const auto Intensity = [](const EEmotionalLevel Level) { return FMath::Abs(static_cast<int32>(Level) - static_cast<int32>(EEmotionalLevel::Neutral)); };
+	
+	MaxEmotion = EPrimaryEmotionAxis::JoySadness;
+	MaxEmotionLevel = JoySadness;
+	if (Intensity(TrustDisgust) > Intensity(MaxEmotionLevel))
 	{
-		MaxEmotion = EPrimaryEmotionAxis::JoySadness;
-		MaxEmotionLevel = JoySadness;
-	}
-	else if (FMath::Abs(static_cast<int32>(TrustDisgust)) >= FMath::Abs(static_cast<int32>(JoySadness)) &&
-		FMath::Abs(static_cast<int32>(TrustDisgust)) >= FMath::Abs(static_cast<int32>(FearAnger)) &&
-		FMath::Abs(static_cast<int32>(TrustDisgust)) >= FMath::Abs(static_cast<int32>(SurpriseAnticipation)))
-	{
-		MaxEmotion = EPrimaryEmotionAxis::TrustDisgust;
+		MaxEmotion = EPrimaryEmotionAxis::TrustDisgust; 
 		MaxEmotionLevel = TrustDisgust;
 	}
-	else if (FMath::Abs(static_cast<int32>(FearAnger)) >= FMath::Abs(static_cast<int32>(JoySadness)) &&
-		FMath::Abs(static_cast<int32>(FearAnger)) >= FMath::Abs(static_cast<int32>(TrustDisgust)) &&
-		FMath::Abs(static_cast<int32>(FearAnger)) >= FMath::Abs(static_cast<int32>(SurpriseAnticipation)))
+	if (Intensity(FearAnger) > Intensity(MaxEmotionLevel))
 	{
-		MaxEmotion = EPrimaryEmotionAxis::FearAnger;
+		MaxEmotion = EPrimaryEmotionAxis::FearAnger; 
 		MaxEmotionLevel = FearAnger;
 	}
-	else
+	if (Intensity(SurpriseAnticipation) > Intensity(MaxEmotionLevel))
 	{
-		MaxEmotion = EPrimaryEmotionAxis::SurpriseAnticipation;
+		MaxEmotion = EPrimaryEmotionAxis::SurpriseAnticipation; 
 		MaxEmotionLevel = SurpriseAnticipation;
 	}
 }
@@ -226,7 +220,7 @@ void CollectValues(FString& Result, const float Value, const FString Description
 //------------------------------------------------------------------------------------------------------------------------------------------------------------
 FString GetRelationShipDescription(const ERelationShipAspect Aspect, const float Value)
 {
-	static const FString Affinity[] = { TEXT("hostile"), TEXT("weary"), TEXT("neutral"), TEXT("friendly"), TEXT("affectionate") };
+	static const FString Affinity[] = { TEXT("hostile"), TEXT("wary"), TEXT("neutral"), TEXT("friendly"), TEXT("affectionate") };
 	static const FString Trust[] = { TEXT("distrustful"), TEXT("skeptical"), TEXT("neutral"), TEXT("trusting"), TEXT("confident") };
 	static const FString Respect[] = { TEXT("contemptuous"), TEXT("dismissive"), TEXT("neutral"), TEXT("respectful"), TEXT("reverent") };
 	static const FString Safety[] = { TEXT("threatened"), TEXT("uneasy"), TEXT("neutral"), TEXT("secure"), TEXT("protected") };

@@ -10,7 +10,7 @@ class UAbstractGoal;
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
 struct FPlanStep
 {
-	const UAbstractAction* Action;
+	const UAbstractAction* Action = nullptr;
 	FWorldState WorldState;
 
 	void WriteToLog() const;
@@ -26,34 +26,43 @@ public:
 
 	//----------------------------------------------------------------------------------------------------------------------------------------------------
 	bool FindValidPlan(IAgent& Agent, const UAbstractGoal* Goal, FWorldState& GoalState, float& Cost);
-	bool GeneratePlan(IAgent& Agent, const UAbstractGoal* Goal, const FWorldState& GoalState, TArray<FPlanStep>& Plan) const;
+	bool GeneratePlan(IAgent& Agent, const UAbstractGoal* Goal, const FWorldState& GoalState, TArray<FPlanStep>& Plan);
 	
 private:
 	//----------------------------------------------------------------------------------------------------------------------------------------------------
 	struct FNode
 	{
-		const UAbstractAction* Action;
-		FNode* Parent;
+		int32 Id = 0;
+		const UAbstractAction* Action = nullptr;
+		FNode* Parent = nullptr;
 
 		FWorldState CurrentState;
 		FWorldState GoalState;
 
-		int32 CostFromStart;
-		int32 EstimatedCostToGoal;
-		int32 TotalCost;
+		int32 CostFromStart = 0;
+		int32 EstimatedCostToGoal = 0;
+		int32 TotalCost = 0;
+		int32 TotalPrecedence = 0;
+	};
 
-		bool operator<(const FNode& OtherNode) const { return TotalCost >= OtherNode.TotalCost; }
+	struct FNodePriorityPredicate
+	{
+		bool operator()(const FNode& A, const FNode& B) const
+		{
+			return A.TotalCost != B.TotalCost ? A.TotalCost < B.TotalCost : A.TotalPrecedence > B.TotalPrecedence;
+		}
 	};
 
 	//----------------------------------------------------------------------------------------------------------------------------------------------------
 	FNode* Allocate();
-	void Free(FNode* Node);
+	static void ResetNode(FNode* Node);
+	void ReleaseActiveNodes();
 
 	static void Merge(const FWorldState& AgentState, const FWorldState& GoalState, FWorldState& CurrentState);
 	void AddToOpenList(FNode* Node);
 	FNode* PopFromOpenList();
 
-	static bool IsPlanValid(IAgent* Agent, const FNode* Node);
+	static bool IsPlanValid(IAgent* Agent, const UAbstractGoal* Goal, const FNode* Node);
 	void UpdateNeighborActions(IAgent* Agent, const FNode* Node);
 
 	static int32 CalculateCostFromStart(IAgent* Agent, const FNode* Node, FNode* NextNode);
@@ -64,6 +73,8 @@ private:
 	//----------------------------------------------------------------------------------------------------------------------------------------------------
 	TArray<FNode*> OpenList;
 	TArray<FNode*> NodePool;
+	TArray<FNode*> ActiveNodes;
+	int32 NextNodeId = 0;
 	TArray<const UAbstractAction*> NeighborActions;
 	FNode* RootNode = nullptr;
 	FNode* FinalNode = nullptr;

@@ -49,7 +49,7 @@ EActionResult UActionSatisfyNeedAtModifier::IsComplete(IAgent& Agent) const
 	if (const ANeedModifierArea* NeedsModifier = Agent.GetBlackboard().GetNeedsModifier())
 	{
 		const ENeedType NeedType = NeedsModifier->GetAffectedType();
-		if (Agent.GetNeedValue(NeedType) > 0)
+		if (Agent.GetNeedValue(NeedType) > NeedsModifier->GetSatisfiedThreshold())
 		{
 			return EActionResult::Incomplete;
 		}

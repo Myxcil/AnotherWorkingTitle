@@ -74,7 +74,13 @@ void ASettlerAIController::Tick(float DeltaTime)
 	if (const ASettlerCharacter* Settler = CachedSettler.Get())
 	{
 		if (Settler->IsDead())
+		{
+			if (!bSettlerIsDead)
+			{
+				OnSettlerDied();
+			}
 			return;
+		}
 	}
 	
 	if (UGOAPAgentComponent* GOAP = CachedGOAP.Get())
@@ -173,6 +179,13 @@ void ASettlerAIController::OnMoveCompleted(FAIRequestID RequestID, const FPathFo
 		const bool bSuccess = Result.IsSuccess();
 		GOAP->OnMovementComplete(bSuccess);
 	}
+}
+
+//------------------------------------------------------------------------------------------------------------------------------------------------------------
+void ASettlerAIController::OnSettlerDied()
+{
+	StopMovement();
+	bSettlerIsDead = true;
 }
 
 //------------------------------------------------------------------------------------------------------------------------------------------------------------

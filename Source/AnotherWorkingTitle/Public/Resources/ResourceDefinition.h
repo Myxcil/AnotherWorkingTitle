@@ -47,7 +47,7 @@ public:
 	float DamageChange = 0.0f;
 	
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Resource")
-	float UseTimeInSeconds = 0.0f;
+	float UseTimeInSeconds = 0.5f;
 	
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Resource")
 	TSubclassOf<AActor> WorldPickupClass;

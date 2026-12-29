@@ -31,6 +31,8 @@ protected:
 	void HandleAIRequestStopMovement();
 	
 	virtual void OnMoveCompleted(FAIRequestID RequestID, const FPathFollowingResult& Result) override;
+	
+	void OnSettlerDied();
 
 	//--------------------------------------------------------------------------------------------------------------------------------------------------------
 	UFUNCTION()
@@ -40,4 +42,5 @@ protected:
 	TWeakObjectPtr<UGOAPAgentComponent> CachedGOAP;
 	
 	FAIRequestID CurrentMoveRequestID;
+	bool bSettlerIsDead = false;
 };

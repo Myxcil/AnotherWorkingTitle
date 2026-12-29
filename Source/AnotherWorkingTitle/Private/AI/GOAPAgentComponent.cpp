@@ -281,10 +281,9 @@ bool UGOAPAgentComponent::ExecutePlan(ASettlerCharacter* SettlerCharacter)
 	// Plan just started, init goal
 	if (PlanStep == -1)
 	{
-		if (CurrentGoal->Evaluate(*this) <= 0)
+		if (CurrentGoal->EvaluatePriority(*this) <= 0)
 		{
 			AI_LOG(TEXT("%s %s became invalid"), *SettlerCharacter->GetName(), *CurrentGoal->GetTypeName());
-			CurrentGoal = nullptr;
 			return false;
 		}
 		
@@ -345,6 +344,14 @@ bool UGOAPAgentComponent::ExecutePlan(ASettlerCharacter* SettlerCharacter)
 		if (Result == EActionResult::Failed)
 		{
 			AI_WARN(TEXT("%s %s: failed %s"), *SettlerCharacter->GetName(), *CurrentGoal->GetTypeName(), *Action->GetTypeName())
+			return false;
+		}
+
+		// Only while an action is in progress: the plan itself may use up its target, e.g. by harvesting the last item
+		if (Result == EActionResult::Incomplete && FAIHelper::HasLostTarget(*this))
+		{
+			AI_LOG(TEXT("%s %s: lost target during %s"), *SettlerCharacter->GetName(), *CurrentGoal->GetTypeName(), *Action->GetTypeName())
+			SetDirty(); // look for another target right away
 			return false;
 		}
 
@@ -414,7 +421,11 @@ const UAbstractGoal* UGOAPAgentComponent::ChooseTopGoal()
 	{
 		for (int32 i = 0; i < NumGoals; ++i)
 		{
-			GoalList[i].Priority = GoalList[i].Goal->Evaluate(*this);
+			GoalList[i].Priority = GoalList[i].Goal->EvaluatePriority(*this);
+			if (GoalList[i].Goal == CurrentGoal.Get())
+			{
+				GoalList[i].Priority = GoalList[i].Goal->EvaluateCommittedPriority(GoalList[i].Priority);
+			}
 		}
 	
 		GoalList.Sort([](const FGoalInstance& A, const FGoalInstance& B)
@@ -836,19 +847,25 @@ bool UGOAPAgentComponent::StartInteraction(ANeedModifierInteraction* Interaction
 {
 	if (ASettlerCharacter* Settler = SettlerPtr.Get())
 	{
-		const float Duration = Interaction->StartInteraction(Settler);
-		if (Duration >= 0)
-		{
-			BusyTimer = Duration;
-			return true;
-		}
+		return Interaction->StartInteraction(Settler);
 	}
 	return false;
 }
 //------------------------------------------------------------------------------------------------------------------------------------------------------------
 void UGOAPAgentComponent::StopInteraction(ANeedModifierInteraction* Interaction)
 {
-	Interaction->StopInteraction();
+	// Someone else might have taken over in the meantime
+	if (IsUsingInteraction(Interaction))
+	{
+		Interaction->StopInteraction();
+	}
+	SetDirty();
+}
+
+//------------------------------------------------------------------------------------------------------------------------------------------------------------
+bool UGOAPAgentComponent::IsUsingInteraction(const ANeedModifierInteraction* Interaction) const
+{
+	return Interaction && Interaction->IsUsedBy(SettlerPtr.Get());
 }
 
 //------------------------------------------------------------------------------------------------------------------------------------------------------------

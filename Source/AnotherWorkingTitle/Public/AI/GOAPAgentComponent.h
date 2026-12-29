@@ -87,6 +87,7 @@ public:
 	
 	virtual bool StartInteraction(ANeedModifierInteraction* Interaction) override;
 	virtual void StopInteraction(ANeedModifierInteraction* Interaction) override;
+	virtual bool IsUsingInteraction(const ANeedModifierInteraction* Interaction) const override;
 
 	virtual ENeedSeverity GetNeedSeverity(const ENeedType NeedType) const override;
 	virtual float GetNeedValue(const ENeedType NeedType) const override;

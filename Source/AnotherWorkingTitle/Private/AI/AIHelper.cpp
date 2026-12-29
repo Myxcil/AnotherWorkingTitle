@@ -37,6 +37,37 @@ bool FAIHelper::HasValidTransform(const IAgent& Agent, const ENodeType NodeType,
 }
 
 //------------------------------------------------------------------------------------------------------------------------------------------------------------
+bool FAIHelper::HasLostTarget(const IAgent& Agent)
+{
+	const FAIBlackboard& Blackboard = Agent.GetBlackboard();
+	
+	if (Blackboard.IsSet(EBlackboardMask::ResourceNode))
+	{
+		const AResourceNode* ResourceNode = Blackboard.GetResourceNode();
+		if (!ResourceNode || !ResourceNode->CanHarvest())
+			return true;
+	}
+	if (Blackboard.IsSet(EBlackboardMask::BuildingSite))
+	{
+		const ABuildingSite* BuildingSite = Blackboard.GetBuildingSite();
+		if (!BuildingSite || !BuildingSite->CanConstruct())
+			return true;
+	}
+	if (Blackboard.IsSet(EBlackboardMask::NeedInteraction))
+	{
+		const ANeedModifierInteraction* NeedInteraction = Blackboard.GetNeedInteraction();
+		if (!NeedInteraction || (NeedInteraction->IsInteracting() && !Agent.IsUsingInteraction(NeedInteraction)))
+			return true;
+	}
+	if (Blackboard.IsSet(EBlackboardMask::Stockpile) && !Blackboard.GetStockpile())
+		return true;
+	if (Blackboard.IsSet(EBlackboardMask::NeedsModifier) && !Blackboard.GetNeedsModifier())
+		return true;
+	
+	return false;
+}
+
+//------------------------------------------------------------------------------------------------------------------------------------------------------------
 bool FAIHelper::GetObjectTransform(const IAgent& Agent, const ENodeType NodeType, FTransform& Result)
 {
 	switch (NodeType)
@@ -172,6 +203,9 @@ AResourceNode* FAIHelper::FindNearestResourceNodeByNeed(const FVector& RefPositi
 	for (AResourceNode* ResourceNode : AllResourceNodes)
 	{
 		if (!ResourceNode)
+			continue;
+		
+		if (!ResourceNode->CanHarvest())
 			continue;
 		
 		const UResourceDefinition* Resource = ResourceNode->GetResource();

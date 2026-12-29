@@ -27,6 +27,7 @@ public:
 	//--------------------------------------------------------------------------------------------------------------------------------------------------------
 	ENeedType GetAffectedType() const { return AffectedType; }
 	float GetNeedDelta() const { return NeedsValueDelta; }
+	float GetSatisfiedThreshold() const { return SatisfiedThreshold; }
 
 protected:
 	//--------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -38,6 +39,9 @@ protected:
 	ENeedType AffectedType = ENeedType::Fatigue;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Needs")
 	float NeedsValueDelta = 0.0f;
+	// Need counts as satisfied at or below this value. Needs grow each frame, so waiting for exactly 0 isn't reliable
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Needs", meta=(ClampMin="0.0", ClampMax="1.0"))
+	float SatisfiedThreshold = 0.05f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Needs")
 	TObjectPtr<UTexture2D> EffectIcon = nullptr;
 

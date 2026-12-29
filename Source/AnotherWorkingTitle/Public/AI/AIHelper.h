@@ -24,6 +24,8 @@ public:
 	
 	// World
 	static bool HasValidTransform(const IAgent& Agent, const ENodeType NodeType, const bool bCheckBlackboardMembers);
+	// True if an object the agent is heading for or using has been destroyed or became unusable
+	static bool HasLostTarget(const IAgent& Agent);
 	static bool GetObjectTransform(const IAgent& Agent, const ENodeType NodeType, FTransform& Result);
 	static float CalculateDistanceWeight(const FVector& From, const FVector& To, const float Scale = 0.0001f);
 	

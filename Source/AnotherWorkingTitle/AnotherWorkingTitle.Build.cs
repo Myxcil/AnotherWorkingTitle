@@ -19,8 +19,6 @@ public class AnotherWorkingTitle : ModuleRules
 			"AIModule",
 			"NavigationSystem",
 			"LlamaCore",
-			"Json",
-			"JsonUtilities",
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[]

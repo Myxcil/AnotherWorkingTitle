@@ -4,15 +4,22 @@
 #include "AI/Goals/AbstractGoalSatisfyNeed.h"
 
 #include "AI/AIBlackboard.h"
+#include "AI/AIGoalMapping.h"
 #include "AI/IAgent.h"
 
 //------------------------------------------------------------------------------------------------------------------------------------------------------------
-float UAbstractGoalSatisfyNeed::Evaluate(IAgent& Agent) const
+float UAbstractGoalSatisfyNeed::EvaluatePriority(IAgent& Agent) const
 {
 	const ENeedType NeedType = GetNeedType(); 
 	const float NeedRawValue = Agent.GetNeedValue(NeedType);
 	
-	return NeedRawValue;
+	return NeedRawValue >= GoalPriorities::NeedStartThreshold ? NeedRawValue : 0;
+}
+
+//------------------------------------------------------------------------------------------------------------------------------------------------------------
+float UAbstractGoalSatisfyNeed::EvaluateCommittedPriority(const float Priority) const
+{
+	return FMath::Max(Priority + GoalPriorities::NeedCommitmentMargin, GoalPriorities::NeedCommitmentFloor);
 }
 
 //------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -28,6 +35,8 @@ void UAbstractGoalSatisfyNeed::DeInit(IAgent& Agent, bool bIsSuccess) const
 {
 	Agent.GetBlackboard().Clear(EBlackboardMask::ResourceNode);
 	Agent.GetBlackboard().Clear(EBlackboardMask::Stockpile);
+	Agent.GetBlackboard().Clear(EBlackboardMask::NeedsModifier);
+	Agent.GetBlackboard().Clear(EBlackboardMask::NeedInteraction);
 }
 
 //------------------------------------------------------------------------------------------------------------------------------------------------------------

@@ -165,7 +165,7 @@ int32 FWorldState::CountDifferences(const FWorldState& WorldState) const
 }
 
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
-int32 FWorldState::CountUnsatisfied(const FWorldState& WorldState) const
+int32 FWorldState::CountUnsatisfied(const FWorldState& WorldState, TArray<EWorldPropertyKey>& List) const
 {
 	int32 Count = 0;
 	for (int32 KeyIndex = 0; KeyIndex < WorldPropertyKeyCount; ++KeyIndex)
@@ -179,11 +179,13 @@ int32 FWorldState::CountUnsatisfied(const FWorldState& WorldState) const
 					Property[KeyIndex].Value != WorldState.Property[KeyIndex].Value)
 				{
 					++Count;
+					List.Add(static_cast<EWorldPropertyKey>(KeyIndex));
 				}
 			}
 			else
 			{
 				++Count;
+				List.Add(static_cast<EWorldPropertyKey>(KeyIndex));
 			}
 		}
 	}

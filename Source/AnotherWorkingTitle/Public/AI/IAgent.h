@@ -73,6 +73,7 @@ public:
 	
 	virtual bool StartInteraction(ANeedModifierInteraction* Interaction) = 0;
 	virtual void StopInteraction(ANeedModifierInteraction* Interaction) = 0;
+	virtual bool IsUsingInteraction(const ANeedModifierInteraction* Interaction) const = 0;
 
 	//----------------------------------------------------------------------------------------------------------------------------------------------------
 	virtual ENeedSeverity GetNeedSeverity(const ENeedType NeedType) const = 0;

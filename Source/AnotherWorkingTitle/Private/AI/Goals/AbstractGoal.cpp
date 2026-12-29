@@ -13,7 +13,7 @@ FString UAbstractGoal::GetTypeName() const
 }
 
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
-float UAbstractGoal::Evaluate(IAgent& Agent) const
+float UAbstractGoal::EvaluatePriority(IAgent& Agent) const
 {
 	checkf(false, TEXT("Shouldn't be called, it's abstract"));
 	return false;
@@ -35,5 +35,5 @@ void UAbstractGoal::DeInit(IAgent& Agent, bool bIsSuccess) const
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
 FString UAbstractGoal::Describe(IAgent& Agent, const FWorldState& WorldState) const
 {
-	return TEXT("You are doing nothing worth mentioning.");
+	return TEXT("nothing in particular");
 }

@@ -217,7 +217,10 @@ void ABuildingSite::OnBuildCompleted()
 	
 	if (BuildingDefinition->BuildingToSpawn)
 	{
-		World->SpawnActor(BuildingDefinition->BuildingToSpawn, &GetTransform());
+		if (ABaseBuilding* Building = Cast<ABaseBuilding>(World->SpawnActor(BuildingDefinition->BuildingToSpawn, &GetTransform())))
+		{
+			Building->SetDisplayName(BuildingDefinition->DisplayName);
+		}
 	}
 	
 	World->DestroyActor(this);
@@ -230,6 +233,12 @@ void ABuildingSite::OnStockpileUpdated()
 {
 	if (bIsBuildStarted)
 		return;
+	
+	if (!BuildingDefinition)
+	{
+		UE_LOG(LogAWT, Warning, TEXT("%s no building definition"), *GetName());
+		return;
+	}
 	
 	TArray<FResourceAmount> Requirements = BuildingDefinition->BuildCost.Requirements;
 	for (int32 I=Requirements.Num()-1; I >= 0; --I)

@@ -53,13 +53,23 @@ bool UActionSatisfyNeedAtInteraction::Activate(IAgent& Agent, const FWorldState&
 void UActionSatisfyNeedAtInteraction::Deactivate(IAgent& Agent) const
 {
 	ANeedModifierInteraction* NeedInteraction = Agent.GetBlackboard().GetNeedInteraction();
-	check(NeedInteraction);
 	Agent.StopInteraction(NeedInteraction);
 }
 
 //------------------------------------------------------------------------------------------------------------------------------------------------------------
 EActionResult UActionSatisfyNeedAtInteraction::IsComplete(IAgent& Agent) const
 {
-	// Interaction will have set the busy timer, so we can just exit here
-	return EActionResult::Complete;
+	const ANeedModifierInteraction* NeedInteraction = Agent.GetBlackboard().GetNeedInteraction();
+	if (!NeedInteraction)
+		return EActionResult::Failed;
+	
+	// Check this first, the interaction releases its user as soon as the need is satisfied
+	if (Agent.GetNeedValue(NeedInteraction->GetAffectedType()) <= NeedInteraction->GetSatisfiedThreshold())
+		return EActionResult::Complete;
+	
+	// Somebody else took over
+	if (!Agent.IsUsingInteraction(NeedInteraction))
+		return EActionResult::Failed;
+	
+	return EActionResult::Incomplete;
 }

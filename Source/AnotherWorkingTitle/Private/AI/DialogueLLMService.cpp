@@ -7,6 +7,19 @@
 DEFINE_LOG_CATEGORY(LogLLM);
 
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
+namespace
+{
+	// Only expected if the model repeats the role header that is already part of the prompt
+	const FString AssistantHeader = TEXT("<|start_header_id|>assistant<|end_header_id|>");
+	
+	// Llama-Unreal error codes: sampler / speculative decoding setup, generation continues normally
+	bool IsWarningOnly(const int32 ErrorCode) { return ErrorCode == 12 || ErrorCode == 13; }
+	
+	// Llama-Unreal error codes: prompt could not be inserted (e.g. context is full), but the plugin generates a response anyway
+	bool IsPromptError(const int32 ErrorCode) { return ErrorCode >= 21 && ErrorCode <= 23; }
+}
+
+//--------------------------------------------------------------------------------------------------------------------------------------------------------
 void UDialogueLLMService::Initialize(FSubsystemCollectionBase& Collection)
 {
 	Super::Initialize(Collection);
@@ -19,6 +32,7 @@ void UDialogueLLMService::Deinitialize()
 	{
 		LlamaComponent->OnModelLoaded.Clear();
 		LlamaComponent->OnError.Clear();
+		LlamaComponent->OnTokenGenerated.Clear();
 		LlamaComponent->OnResponseGenerated.Clear();
 		LlamaComponent->OnEndOfStream.Clear();
 	}
@@ -35,11 +49,19 @@ void UDialogueLLMService::RegisterLlamaComponent(ULlamaComponent* InLlamaCompone
 	if (!EnsureModelCopiedToSavedModels(ModelFileName))
 		return;
 	
+	if (LlamaComponent != InLlamaComponent)
+	{
+		// Don't wait for a stream of the previous component
+		bRequestStop = false;
+		ActiveRequestId.Invalidate();
+	}
+	
 	LlamaComponent = InLlamaComponent;
 	if (LlamaComponent)
 	{
 		LlamaComponent->OnModelLoaded.AddUniqueDynamic(this, &ThisClass::HandleModelLoaded);
 		LlamaComponent->OnError.AddUniqueDynamic(this, &ThisClass::HandleError);
+		LlamaComponent->OnTokenGenerated.AddUniqueDynamic(this, &ThisClass::HandleTokenGenerated);
 		LlamaComponent->OnResponseGenerated.AddUniqueDynamic(this, &ThisClass::HandleResponseGenerated);
 		LlamaComponent->OnEndOfStream.AddUniqueDynamic(this, &ThisClass::HandleEndOfStream);
 	}
@@ -71,20 +93,10 @@ FGuid UDialogueLLMService::EnqueueRequest(FDialogueRequest& Request)
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
 void UDialogueLLMService::Clear()
 {
-	if (LlamaComponent)
+	if (LlamaComponent && ActiveRequestId.IsValid())
 	{
-		if (ActiveRequestId.IsValid())
-		{
-			bRequestStop = true;
-			bResetHistoryAfterStop = true;
-			LlamaComponent->StopGeneration();
-		}
-		else
-		{
-			bRequestStop = false;
-			bResetHistoryAfterStop = false;
-			LlamaComponent->ResetContextHistory();
-		}
+		bRequestStop = true;
+		LlamaComponent->StopGeneration();
 	}
 	
 	PendingRequests.Reset();
@@ -144,6 +156,32 @@ void UDialogueLLMService::HandleModelLoaded(const FString& ModelName)
 }
 
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
+void UDialogueLLMService::HandleTokenGenerated(const FString& Token)
+{
+	if (bRequestStop || !ActiveRequestId.IsValid() || !ActiveOwner)
+		return;
+	
+	if (bStreamStarted)
+	{
+		ActiveOwner->OnTokenGenerated(ActiveRequestId, Token);
+		return;
+	}
+	
+	// Hold back the beginning until it's clear that it isn't (a part of) the role header
+	ActiveBuffer += Token;
+	if (AssistantHeader.StartsWith(ActiveBuffer, ESearchCase::CaseSensitive))
+		return;
+	
+	FString Text = ActiveBuffer;
+	SanitizeInPlace(Text);
+	if (Text.IsEmpty())
+		return;
+	
+	bStreamStarted = true;
+	ActiveOwner->OnTokenGenerated(ActiveRequestId, Text);
+}
+
+//--------------------------------------------------------------------------------------------------------------------------------------------------------
 void UDialogueLLMService::HandleResponseGenerated(const FString& FullText)
 {
 	UE_LOG(LogLLM, Log, TEXT("HandleResponseGenerated: %s"), *FullText);
@@ -171,20 +209,49 @@ void UDialogueLLMService::HandleResponseGenerated(const FString& FullText)
 void UDialogueLLMService::HandleError(const FString& ErrorMessage, int32 ErrorCode)
 {
 	UE_LOG(LogLLM, Warning, TEXT("HandleError: %s, code=%d"), *ErrorMessage, ErrorCode);
-	if (ActiveOwner)
+	
+	if (IsWarningOnly(ErrorCode))
+		return;
+	
+	// Not related to a request, e.g. loading the model failed
+	if (!ActiveRequestId.IsValid() && !bRequestStop)
+		return;
+	
+	// Queued requests don't contain an answer to the failed one, so drop them as well
+	TArray<FGuid> FailedRequestIds;
+	if (ActiveRequestId.IsValid())
 	{
-		ActiveOwner->OnError(ActiveRequestId, ErrorMessage);
+		FailedRequestIds.Add(ActiveRequestId);
+		for (const FDialogueRequest& Request : PendingRequests)
+		{
+			FailedRequestIds.Add(Request.RequestId);
+		}
+		PendingRequests.Reset();
 	}
+	
 	ActiveBuffer.Reset();
 	ActiveRequestId.Invalidate();
 	
-	bRequestStop = false;
-	if (bResetHistoryAfterStop)
+	if (IsPromptError(ErrorCode))
 	{
-		bResetHistoryAfterStop = false;
+		// Skip the response that is going to be generated anyway
+		bRequestStop = true;
 		if (LlamaComponent)
 		{
-			LlamaComponent->ResetContextHistory();
+			LlamaComponent->StopGeneration();
+		}
+	}
+	else
+	{
+		// Generation has been aborted, there won't be an end of stream
+		bRequestStop = false;
+	}
+	
+	for (const FGuid& FailedRequestId : FailedRequestIds)
+	{
+		if (ActiveOwner)
+		{
+			ActiveOwner->OnError(FailedRequestId, ErrorMessage);
 		}
 	}
 	
@@ -196,14 +263,6 @@ void UDialogueLLMService::HandleEndOfStream(bool bStopSequenceTriggered, float T
 {
 	const bool bWasRequested = bRequestStop;
 	bRequestStop = false;
-	if (bResetHistoryAfterStop)
-	{
-		bResetHistoryAfterStop = false;
-		if (LlamaComponent)
-		{
-			LlamaComponent->ResetContextHistory();
-		}
-	}
 	if (bWasRequested)
 	{
 		TryStartNextRequest();
@@ -237,6 +296,7 @@ void UDialogueLLMService::TryStartNextRequest()
 void UDialogueLLMService::StartRequestInternal(const FDialogueRequest& Request)
 {
 	ActiveBuffer.Empty();
+	bStreamStarted = false;
 	
 	ActiveRequestId = Request.RequestId;
 	
@@ -251,21 +311,33 @@ void UDialogueLLMService::StartRequestInternal(const FDialogueRequest& Request)
 		}
 	}
 	
+	// Each request is self-contained. Don't use bKeepSystemPrompt here: the plugin's rollback removes more tokens than it should
+	// (it counts the end marker of the last response which isn't in the context) and shortens the system prompt with each request
+	LlamaComponent->ResetContextHistory();
+	
 	UE_LOG(LogLLM, Log, TEXT("Send Prompt:"));
 	for (int32 I=0; I < Request.Messages.Num(); ++I)
 	{
 		const FDialogueMessage& Message = Request.Messages[I];
 		const bool bGenerateResponse = I == LastUserMessage;
 		
-		LlamaComponent->InsertTemplatedPrompt(Message.Content, Message.Role, false, bGenerateResponse); 
-		UE_LOG(LogLLM, Log, TEXT("%s"), *Message.Content);
+		LlamaComponent->InsertTemplatedPrompt(Message.Content, Message.Role, bGenerateResponse, bGenerateResponse);
+		
+		// One log entry per line, otherwise filtering by category only shows the first line of each message
+		const TCHAR* RoleName = Message.Role == EChatTemplateRole::System ? TEXT("SYSTEM") : Message.Role == EChatTemplateRole::User ? TEXT("USER") : TEXT("NPC");
+		TArray<FString> Lines;
+		Message.Content.ParseIntoArrayLines(Lines);
+		for (const FString& Line : Lines)
+		{
+			UE_LOG(LogLLM, Log, TEXT("%s | %s"), RoleName, *Line);
+		}
 	}
 }
 
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
 void UDialogueLLMService::SanitizeInPlace(FString& InOutText)
 {
-	StripPrefixOnce(InOutText, TEXT("<|start_header_id|>assistant<|end_header_id|>"));
+	StripPrefixOnce(InOutText, AssistantHeader);
 	InOutText = InOutText.TrimStart();
 }
 

@@ -83,8 +83,8 @@ private:
 	FGuid ActiveRequestId;
 	FString ActiveBuffer;
 	bool bRequestStop = false;
-	bool bResetHistoryAfterStop = false;
 	bool bRetryAfterStop = false;
+	bool bStreamStarted = false;
 
 	//----------------------------------------------------------------------------------------------------------------------------------------------------
 	FString ModelFileName = TEXT("llama-3.2-3b-instruct-q4_k_m.gguf");
@@ -97,6 +97,9 @@ private:
 	//----------------------------------------------------------------------------------------------------------------------------------------------------
 	UFUNCTION()
 	void HandleModelLoaded(const FString& ModelName);
+
+	UFUNCTION()
+	void HandleTokenGenerated(const FString& Token);
 
 	UFUNCTION()
 	void HandleResponseGenerated(const FString& FullText);

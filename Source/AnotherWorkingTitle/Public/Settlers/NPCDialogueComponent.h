@@ -10,7 +10,6 @@
 class UGOAPAgentComponent;
 class UNeedsComponent;
 class USocialComponent;
-class UTtsPiperStreamComponent;
 
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
 UCLASS()
@@ -27,6 +26,8 @@ public:
 
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnNPCDialogueResponse, FGuid, RequestId, const FString&, FullText);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnNPCDialogueToken, FGuid, RequestId, const FString&, Token);
+DECLARE_DYNAMIC_MULTICAST_DELEGATE_TwoParams(FOnNPCDialogueError, FGuid, RequestId, const FString&, ErrorText);
 
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
 UCLASS(ClassGroup=(Custom), meta=(BlueprintSpawnableComponent))
@@ -44,7 +45,7 @@ public:
 	UFUNCTION(BlueprintCallable)
 	void OnEndDialog();
 	UFUNCTION(BlueprintCallable)
-	void SendPlayerLine(const FString& PlayerText);
+	bool SendPlayerLine(const FString& PlayerText); // false if nothing was sent (empty text, model not ready or still answering)
 
 	//----------------------------------------------------------------------------------------------------------------------------------------------------
 	// ILLMServiceListener
@@ -53,8 +54,15 @@ public:
 	virtual void OnError(const FGuid& RequestId, const FString& ErrorText) override;
 
 	//----------------------------------------------------------------------------------------------------------------------------------------------------
+	// Next piece of the running response, append it to the displayed text
+	UPROPERTY(BlueprintAssignable)
+	FOnNPCDialogueToken OnResponseToken;
+	// Response finished, FullText replaces whatever has been streamed so far
 	UPROPERTY(BlueprintAssignable)
 	FOnNPCDialogueResponse OnResponse;
+	// Request failed, there won't be an OnResponse for this RequestId
+	UPROPERTY(BlueprintAssignable)
+	FOnNPCDialogueError OnResponseError;
 
 protected:
 	//----------------------------------------------------------------------------------------------------------------------------------------------------
@@ -63,24 +71,7 @@ protected:
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, meta=(MultiLine=true))
 	FString Persona;
 	UPROPERTY(BlueprintReadWrite, EditAnywhere, Category="Dialogue")
-	int32 MaxHistoryMessages = 12;
-
-	// Optional: enable/disable speaking
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dialogue|TTS")
-	bool bSpeakNPCResponse = true;
-
-	// Chunking parameters (low latency vs naturalness)
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dialogue|TTS")
-	int32 TTS_MinChars = 40;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dialogue|TTS")
-	int32 TTS_TargetChars = 120;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dialogue|TTS")
-	int32 TTS_MaxChars = 220;
-
-	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Dialogue|TTS")
-	float TTS_IdleFlushSeconds = 0.45f;
+	int32 MaxHistoryMessages = 6; // invented facts disappear together with old messages, so keep it short
 
 	//----------------------------------------------------------------------------------------------------------------------------------------------------
 	virtual void BeginPlay() override;
@@ -99,38 +90,12 @@ private:
 	//----------------------------------------------------------------------------------------------------------------------------------------------------
 	UDialogueLLMService* GetService() const;
 	void PruneHistoryIfNeeded();
-	TArray<FDialogueMessage> BuildMessagesForRequest(const FString& PlayerText);
+	TArray<FDialogueMessage> BuildMessagesForRequest(const FString& PlayerText) const;
 	
 	void TakeWorldSnapshot(FWorldSnapshot& Snapshot) const;
-	FString GenerateWorldSnapshotMessage(const FWorldSnapshot& Snapshot) const;
-		
-	UFUNCTION()
-	void HandleTtsFinished(const FPiperTtsResult& Result);
+	FString GenerateUserMessage(const FString& PlayerText) const;
 
-	void FeedAssistantDelta(const FGuid& RequestId, const FString& Delta, bool bFinal);
-	void EnqueueSegmentsFromBuffer(bool bForceFlush);
-	int32 FindSplitIndex(bool bForceFlush) const;
-	void TrySpeakNext();
-	void FlushIdle();
-
-	// helpers
-	static bool IsSentenceEnd(TCHAR C);
-	static bool IsSoftBreak(TCHAR C);
-	static bool IsWhitespace(TCHAR C);
-
-	// --- runtime ---
-	UPROPERTY()
-	TObjectPtr<UTtsPiperStreamComponent> Tts = nullptr;
-
-	FGuid ActiveSpeechRequestId;
-	bool bReceivedAnyToken = false;
-	bool bTtsBusy = false;
-
-	FString AssistantBuffer;
-	TArray<FString> SegmentQueue;
-
-	FTimerHandle IdleFlushTimer;
-	
+	//----------------------------------------------------------------------------------------------------------------------------------------------------
 	UPROPERTY(Transient)
 	TObjectPtr<USocialComponent> Social = nullptr;
 	UPROPERTY(Transient)
@@ -142,9 +107,5 @@ private:
 	
 	TArray<FDialogueMessage> History;
 	TArray<FGuid> OwnedRequestIds;
-	bool bFirstRequest = true;
 	bool bInDialog = false;
-	
-	//----------------------------------------------------------------------------------------------------------------------------------------------------
-	FWorldSnapshot CachedSnapshot;
 };

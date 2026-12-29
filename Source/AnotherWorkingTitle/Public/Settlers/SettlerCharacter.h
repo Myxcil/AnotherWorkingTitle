@@ -52,6 +52,8 @@ public:
 	
 	bool IsDead() const { return bIsDead; }
 	
+	FString GetSettlerName() const { return SettlerName.TrimStartAndEnd(); }
+	
 protected:
 	//--------------------------------------------------------------------------------------------------------------------------------------------------------
 	UFUNCTION(BlueprintCallable)
@@ -68,6 +70,10 @@ protected:
 	void OnDamagedReachedMaximum();
 	
 	//--------------------------------------------------------------------------------------------------------------------------------------------------------
+	// Name used in dialogues
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Settler|Identity")
+	FString SettlerName;
+	
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Settler|Movement")
 	float WalkSpeed = 250.0f;
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category="Settler|Movement")

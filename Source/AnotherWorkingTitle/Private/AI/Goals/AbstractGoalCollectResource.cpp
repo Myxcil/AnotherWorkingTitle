@@ -11,7 +11,7 @@
 #include "Resources/ResourceNode.h"
 
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
-float UAbstractGoalCollectResource::Evaluate(IAgent& Agent) const
+float UAbstractGoalCollectResource::EvaluatePriority(IAgent& Agent) const
 {
 	if (Agent.HasMood(MOOD_3(EAgentMood::Stressed, EAgentMood::Afraid, EAgentMood::Angry)))
 		return 0;

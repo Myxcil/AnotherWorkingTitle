@@ -2,6 +2,8 @@
 
 #pragma once
 
+#include "AIConstants.generated.h"
+
 class UAISettings;
 class UAIManager;
 class IAgent;
@@ -12,8 +14,8 @@ ANOTHERWORKINGTITLE_API DECLARE_LOG_CATEGORY_EXTERN(LogGOAP, Log, All);
 #define AI_LOG(Format, ...)
 #define AI_WARN(Format, ...)
 #else
-#define AI_LOG(Format, ...) UE_PRIVATE_LOG(PREPROCESSOR_NOTHING, constexpr, LogGOAP, Log, Format, ##__VA_ARGS__)
-#define AI_WARN(Format, ...) UE_PRIVATE_LOG(PREPROCESSOR_NOTHING, constexpr, LogGOAP, Warning, Format, ##__VA_ARGS__)
+#define AI_LOG(Format, ...) UE_PRIVATE_LOG(UE_EMPTY, constexpr, LogGOAP, Log, Format, ##__VA_ARGS__)
+#define AI_WARN(Format, ...) UE_PRIVATE_LOG(UE_EMPTY, constexpr, LogGOAP, Warning, Format, ##__VA_ARGS__)
 #endif
 
 //------------------------------------------------------------------------------------------------------------------------------------------------------------

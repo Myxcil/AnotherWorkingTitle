@@ -34,7 +34,7 @@ public:
 	//----------------------------------------------------------------------------------------------------------------------------------------------------
 	bool Matches(const FWorldState& WorldState, uint32 MatchFlags = 0xffffffff) const;
 	int32 CountDifferences(const FWorldState& WorldState) const;
-	int32 CountUnsatisfied(const FWorldState& WorldState) const;
+	int32 CountUnsatisfied(const FWorldState& WorldState, TArray<EWorldPropertyKey>& List) const;
 
 	//----------------------------------------------------------------------------------------------------------------------------------------------------
 	FString ToString() const;

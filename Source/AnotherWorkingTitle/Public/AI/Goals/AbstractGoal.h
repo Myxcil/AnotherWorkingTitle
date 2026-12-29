@@ -23,7 +23,9 @@ public:
 	virtual uint32 GetMatchFlags() const { return 0xffffffff; }
 
 	//--------------------------------------------------------------------------------------------------------------------------------------------------------
-	virtual float Evaluate(IAgent& Agent) const;
+	virtual float EvaluatePriority(IAgent& Agent) const;
+	// Priority while this is the current goal, others have to exceed it to interrupt
+	virtual float EvaluateCommittedPriority(const float Priority) const { return Priority; }
 	virtual bool Init(IAgent& Agent, FWorldState& WorldState, bool bIsPlanning) const;
 	virtual void DeInit(IAgent& Agent, bool bIsSuccess) const;
 	

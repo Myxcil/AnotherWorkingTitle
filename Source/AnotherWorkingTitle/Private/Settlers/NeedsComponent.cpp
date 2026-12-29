@@ -184,23 +184,23 @@ void UNeedsComponent::QueryState(FString& Output) const
 			switch (NeedType)
 			{
 			case ENeedType::Hunger:
-				Output.Append(bCritical ? "hungry" : "starving");
+				Output.Append(bCritical ? "starving" : "hungry");      // Hunger
 				bNeedAdded = true;
 				break;
 			case ENeedType::Thirst:
-				Output.Append(bCritical ? "thirsty" : "dehydrated");
+				Output.Append(bCritical ? "dehydrated" : "thirsty");   // Thirst
 				bNeedAdded = true;
 				break;
 			case ENeedType::Cold:
-				Output.Append(bCritical ? "cold" : "freezing");
+				Output.Append(bCritical ? "freezing" : "cold");        // Cold
 				bNeedAdded = true;
 				break;
 			case ENeedType::Fatigue:
-				Output.Append(bCritical ? "tired" : "exhausted");
+				Output.Append(bCritical ? "exhausted" : "tired");      // Fatigue
 				bNeedAdded = true;
 				break;
 			case ENeedType::Damage:
-				Output.Append(bCritical ? "hurt" : "dying");
+				Output.Append(bCritical ? "dying" : "hurt");           // Damage
 				bNeedAdded = true;
 				break;
 			}

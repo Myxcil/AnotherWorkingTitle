@@ -42,7 +42,9 @@ void ANeedModifierInteraction::EndPlay(const EEndPlayReason::Type EndPlayReason)
 //------------------------------------------------------------------------------------------------------------------------------------------------------------
 void ANeedModifierInteraction::BeginInteraction_Implementation(ASettlerCharacter* SettlerCharacter)
 {
+	// Takes over from an NPC if necessary. The character ticks this interaction, so the actor must not do it as well
 	CurrentUser = SettlerCharacter;
+	SetActorTickEnabled(false);
 }
 
 //------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -58,25 +60,14 @@ bool ANeedModifierInteraction::TickInteraction_Implementation(ASettlerCharacter*
 }
 
 //------------------------------------------------------------------------------------------------------------------------------------------------------------
-float ANeedModifierInteraction::StartInteraction(ASettlerCharacter* Settler)
+bool ANeedModifierInteraction::StartInteraction(ASettlerCharacter* Settler)
 {
-	if (CurrentUser.IsValid())
-		return -1.0f;
+	if (!Settler || CurrentUser.IsValid())
+		return false;
 	
 	CurrentUser = Settler;
 	SetActorTickEnabled(true);
-
-	float DurationRealTime = 0;;
-	if (NeedsValueDelta < 0)
-	{
-		if (const UNeedsComponent* NeedsComponent = Settler->GetNeedsComponent())
-		{
-			const float NeedValue = NeedsComponent->GetNeedValue(AffectedType);
-			const float DurationToFull = NeedValue / -NeedsValueDelta;
-			DurationRealTime = GetGameHourToRealSeconds(DurationToFull);
-		}
-	}
-	return FMath::Max(5.0f, DurationRealTime);
+	return true;
 }
 
 //------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -110,11 +101,8 @@ bool ANeedModifierInteraction::UpdateInteraction()
 	UNeedsComponent* NeedsComponent = User->GetNeedsComponent();
 	check(NeedsComponent);
 	
-	const float DeltaChange = NeedsValueDelta * GetDeltaTimeHour();
-	if (!NeedsComponent->ChangeNeedValue(AffectedType, DeltaChange))
-	{
-		return false;
-	}
+	NeedsComponent->ChangeNeedValue(AffectedType, NeedsValueDelta * GetDeltaTimeHour());
 	
-	return true;
+	const float NeedValue = NeedsComponent->GetNeedValue(AffectedType);
+	return NeedsValueDelta < 0 ? NeedValue > SatisfiedThreshold : NeedValue < 1.0f;
 }

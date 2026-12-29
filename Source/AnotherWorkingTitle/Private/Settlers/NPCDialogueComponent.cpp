@@ -4,10 +4,11 @@
 
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
+#include "AI/DialogueFacts.h"
 #include "AI/GOAPAgentComponent.h"
 #include "Settlers/NeedsComponent.h"
+#include "Settlers/SettlerCharacter.h"
 #include "Settlers/SocialComponent.h"
-#include "Settlers/TtsPiperStreamComponent.h"
 
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
 UNPCDialogueComponent::UNPCDialogueComponent()
@@ -41,12 +42,6 @@ void UNPCDialogueComponent::BeginPlay()
 	check(PlayerPawn);
 	PlayerSocial = PlayerPawn->GetComponentByClass<USocialComponent>();
 	check(PlayerSocial);
-
-	Tts = Owner->GetComponentByClass<UTtsPiperStreamComponent>();
-	if (Tts)
-	{
-		Tts->OnTtsFinished.AddDynamic(this, &UNPCDialogueComponent::HandleTtsFinished);
-	}
 }
 
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -81,9 +76,6 @@ void UNPCDialogueComponent::OnBeginDialog()
 	bInDialog = true;
 	
 	OwnedRequestIds.Reset();
-	bFirstRequest = true;
-	
-	CachedSnapshot = FWorldSnapshot();
 
 	if (UDialogueLLMService* Service = GetService())
 	{
@@ -97,37 +89,31 @@ void UNPCDialogueComponent::OnEndDialog()
 	check(bInDialog);
 	bInDialog = false;
 	
-	if (GetWorld())
-	{
-		GetWorld()->GetTimerManager().ClearTimer(IdleFlushTimer);
-	}
-
-	ActiveSpeechRequestId.Invalidate();
-	AssistantBuffer.Reset();
-	SegmentQueue.Reset();
-	bReceivedAnyToken = false;
-	bTtsBusy = false;
-
-	if (Tts)
-	{
-		Tts->Stop();
-	}
-	
 	if (UDialogueLLMService* Service = GetService())
 	{
 		Service->SetListener(nullptr);
 	}
+	
+	// Forget a line that won't be answered anymore
+	if (!History.IsEmpty() && History.Last().Role == EChatTemplateRole::User)
+	{
+		History.Pop();
+	}
 }
 
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
-void UNPCDialogueComponent::SendPlayerLine(const FString& PlayerText)
+bool UNPCDialogueComponent::SendPlayerLine(const FString& PlayerText)
 {
 	if (PlayerText.IsEmpty())
-		return;
+		return false;
+	
+	// One line at a time, the next prompt has to contain the answer to this one
+	if (!OwnedRequestIds.IsEmpty())
+		return false;
 	
 	UDialogueLLMService* Service = GetService();
 	if (!Service || !Service->IsReady())
-		return;
+		return false;
 
 	FDialogueRequest Req;
 	Req.Messages = BuildMessagesForRequest(PlayerText);
@@ -136,60 +122,16 @@ void UNPCDialogueComponent::SendPlayerLine(const FString& PlayerText)
 	OwnedRequestIds.Add(RequestId);
 
 	History.Add({ EChatTemplateRole::User, PlayerText });
-	PruneHistoryIfNeeded();
-	
-	bFirstRequest = false;
-	
-	// Prepare TTS streaming for this request
-	ActiveSpeechRequestId = RequestId;
-	bReceivedAnyToken = false;
-	AssistantBuffer.Reset();
-	SegmentQueue.Reset();
-	bTtsBusy = false;
-
-	if (GetWorld())
-	{
-		GetWorld()->GetTimerManager().ClearTimer(IdleFlushTimer);
-	}
-
-	if (Tts && bSpeakNPCResponse)
-	{
-		Tts->Stop(); // interrupt any previous NPC speech; global single-speaker is enforced in TTS component
-	}
+	return true;
 }
 
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
 void UNPCDialogueComponent::OnTokenGenerated(const FGuid& RequestId, const FString& TokenOrChunk)
 {
-	if (!bInDialog) 
-		return;
-	
-	if (!OwnedRequestIds.Contains(RequestId)) 
-		return;
-
-	if (!bSpeakNPCResponse || !Tts) 
-		return;
-	
-	if (!ActiveSpeechRequestId.IsValid() || RequestId != ActiveSpeechRequestId) 
-		return;
-
-	bReceivedAnyToken = true;
-	FeedAssistantDelta(RequestId, TokenOrChunk, /*bFinal*/ false);
-
-	// restart idle flush timer (prevents waiting forever for punctuation)
-	if (GetWorld())
+	if (OwnedRequestIds.Contains(RequestId))
 	{
-		GetWorld()->GetTimerManager().ClearTimer(IdleFlushTimer);
-		GetWorld()->GetTimerManager().SetTimer(
-			IdleFlushTimer,
-			this,
-			&UNPCDialogueComponent::FlushIdle,
-			TTS_IdleFlushSeconds,
-			false
-		);
+		OnResponseToken.Broadcast(RequestId, TokenOrChunk);
 	}
-
-	TrySpeakNext();
 }
 
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -203,27 +145,6 @@ void UNPCDialogueComponent::OnResponseGenerated(const FGuid& RequestId, const FS
 		PruneHistoryIfNeeded();
 		
 		OnResponse.Broadcast(RequestId, FullText);
-
-		if (bSpeakNPCResponse && Tts && ActiveSpeechRequestId.IsValid() && RequestId == ActiveSpeechRequestId)
-		{
-			// If we got no streaming tokens, chunk the full response now.
-			if (!bReceivedAnyToken)
-			{
-				FeedAssistantDelta(RequestId, FullText, /*bFinal*/ true);
-				TrySpeakNext();
-			}
-			else
-			{
-				// We were streaming; force-flush remainder
-				FeedAssistantDelta(RequestId, TEXT(""), /*bFinal*/ true);
-				TrySpeakNext();
-			}
-
-			if (GetWorld())
-			{
-				GetWorld()->GetTimerManager().ClearTimer(IdleFlushTimer);
-			}
-		}
 	}
 }
 
@@ -233,64 +154,39 @@ void UNPCDialogueComponent::OnError(const FGuid& RequestId, const FString& Error
 	if (OwnedRequestIds.Contains(RequestId))
 	{
 		OwnedRequestIds.Remove(RequestId);
-
-		if (GetWorld())
+		
+		// This line was never answered
+		if (!History.IsEmpty() && History.Last().Role == EChatTemplateRole::User)
 		{
-			GetWorld()->GetTimerManager().ClearTimer(IdleFlushTimer);
+			History.Pop();
 		}
+		
+		OnResponseError.Broadcast(RequestId, ErrorText);
 	}
 }
 
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
-TArray<FDialogueMessage> UNPCDialogueComponent::BuildMessagesForRequest(const FString& PlayerText)
+TArray<FDialogueMessage> UNPCDialogueComponent::BuildMessagesForRequest(const FString& PlayerText) const
 {
+	// The service starts with an empty context for each request, so always send everything:
+	// system prompt (never changes), recent conversation, current facts together with the new line
 	TArray<FDialogueMessage> Out;
-
-	if (bFirstRequest)
-	{
-		FString SetupContent;
-		SetupContent.Append(GlobalPromptAsset->Rules);
-		SetupContent.AppendChar('\n');
-		SetupContent.Append(GlobalPromptAsset->Lore);
-		SetupContent.AppendChar('\n');
-		SetupContent.Append(Persona);
-		SetupContent.AppendChar('\n');
-		
-		FDialogueMessage& SetupPrompt = Out.AddDefaulted_GetRef();
-		SetupPrompt.Role = EChatTemplateRole::System;
-		SetupPrompt.Content = SetupContent;
-	}
-	
-	FWorldSnapshot WorldSnapshot;
-	TakeWorldSnapshot(WorldSnapshot);
-
-	const FString WorldMessage = GenerateWorldSnapshotMessage(WorldSnapshot);
-	if (!WorldMessage.IsEmpty())
-	{
-		FDialogueMessage& WorldState = Out.AddDefaulted_GetRef();
-		WorldState.Role = EChatTemplateRole::System;
-		WorldState.Content = WorldMessage;
-		
-		CachedSnapshot = WorldSnapshot;
-	}
-	
-	if (bFirstRequest)
-	{
-		Out.Append(History);
-	}
-	
-	FDialogueMessage& UserLine = Out.AddDefaulted_GetRef();
-	UserLine.Role = EChatTemplateRole::User;
-	UserLine.Content = PlayerText;
-	
+	Out.Add({ EChatTemplateRole::System, FString::Join(TArray<FString>{ GlobalPromptAsset->Rules, GlobalPromptAsset->Lore, Persona }, TEXT("\n\n")) });
+	Out.Append(History);
+	Out.Add({ EChatTemplateRole::User, GenerateUserMessage(PlayerText) });
 	return Out;
 }
 
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
 void UNPCDialogueComponent::PruneHistoryIfNeeded()
 {
-	// TODO: Keep last MaxHistoryMessages messages.
-	while (History.Num() > MaxHistoryMessages)
+	while (History.Num() > FMath::Max(MaxHistoryMessages, 0))
+	{
+		History.RemoveAt(0);
+	}
+	
+	// Don't start with an answer to a line that is already gone
+	while (!History.IsEmpty() && History[0].Role == EChatTemplateRole::Assistant)
 	{
 		History.RemoveAt(0);
 	}
@@ -307,215 +203,36 @@ void UNPCDialogueComponent::TakeWorldSnapshot(FWorldSnapshot& Snapshot) const
 	
 	Needs->QueryState(Snapshot.Need);
 	Snapshot.Need.TrimStartAndEndInline();
+	if (Snapshot.Need.IsEmpty())
+	{
+		Snapshot.Need = TEXT("none");
+	}	
 	
 	Agent->QueryState(Snapshot.Goal);
 	Snapshot.Goal.TrimStartAndEndInline();
 }
 
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
-FString UNPCDialogueComponent::GenerateWorldSnapshotMessage(const FWorldSnapshot& Snapshot) const
+FString UNPCDialogueComponent::GenerateUserMessage(const FString& PlayerText) const
 {
 	FString Result;
-	if (!Snapshot.Need.IsEmpty() && Snapshot.Need != CachedSnapshot.Need)
+	
+	if (const ASettlerCharacter* Speaker = Cast<ASettlerCharacter>(GetOwner()))
 	{
-		Result.Appendf(TEXT("- Need: %s\n"), *Snapshot.Need);
+		const ASettlerCharacter* Listener = PlayerSocial ? Cast<ASettlerCharacter>(PlayerSocial->GetOwner()) : nullptr;
+		Result.Append(TEXT("[Everything you know right now]\n"));
+		Result.Append(FDialogueFacts::Describe(*Speaker, Listener));
 	}
-	if (!Snapshot.Mood.IsEmpty() && Snapshot.Mood != CachedSnapshot.Mood)
-	{
-		Result.Appendf(TEXT("- Mood: %s\n"), *Snapshot.Mood);
-	}
-	if (!Snapshot.Relationship.IsEmpty() && Snapshot.Relationship != CachedSnapshot.Relationship)
-	{
-		Result.Appendf(TEXT("- Toward player: %s\n"), *Snapshot.Relationship);
-	}
-	if (!Snapshot.Goal.IsEmpty() && Snapshot.Goal != CachedSnapshot.Goal)
-	{
-		Result.Appendf(TEXT("- Task: %s\n"), *Snapshot.Goal);
-	}
-	if (!Result.IsEmpty())
-	{
-		Result.InsertAt(0, TEXT("WORLD STATE:\n"));
-	}
+	
+	FWorldSnapshot Snapshot;
+	TakeWorldSnapshot(Snapshot);
+	Result.Append(TEXT("\n[How you are right now]\n"));
+	Result.Appendf(TEXT("- Need: %s\n"), *Snapshot.Need);
+	Result.Appendf(TEXT("- Mood: %s\n"), *Snapshot.Mood);
+	Result.Appendf(TEXT("- Feeling toward the person you are talking to: %s\n"), *Snapshot.Relationship);
+	Result.Appendf(TEXT("- What you were doing: %s\n"), *Snapshot.Goal);
+	
+	Result.Append(TEXT("\n[They say to you]\n"));
+	Result.Append(PlayerText);
 	return Result;
-}
-
-void UNPCDialogueComponent::HandleTtsFinished(const FPiperTtsResult& Result)
-{
-	// Only continue if we're still in dialog and speaking is enabled.
-	if (!bInDialog || !bSpeakNPCResponse || !Tts)
-	{
-		bTtsBusy = false;
-		return;
-	}
-
-	bTtsBusy = false;
-	TrySpeakNext();
-}
-
-void UNPCDialogueComponent::FlushIdle()
-{
-    // emit a chunk even without punctuation if we have enough buffer
-    EnqueueSegmentsFromBuffer(/*bForceFlush*/ false);
-    TrySpeakNext();
-}
-
-void UNPCDialogueComponent::FeedAssistantDelta(const FGuid& RequestId, const FString& Delta, bool bFinal)
-{
-    if (!ActiveSpeechRequestId.IsValid() || RequestId != ActiveSpeechRequestId)
-        return;
-
-    if (!Delta.IsEmpty())
-    {
-        AssistantBuffer += Delta;
-    }
-
-    EnqueueSegmentsFromBuffer(/*bForceFlush*/ bFinal);
-
-    if (bFinal)
-    {
-        // Force flush any leftover text
-        EnqueueSegmentsFromBuffer(/*bForceFlush*/ true);
-    }
-}
-
-void UNPCDialogueComponent::TrySpeakNext()
-{
-    if (!bSpeakNPCResponse || !Tts)
-    	return;
-	
-    if (bTtsBusy) 
-    	return;
-	
-    if (SegmentQueue.Num() == 0) 
-    	return;
-
-    FString Next = SegmentQueue[0];
-    SegmentQueue.RemoveAt(0);
-
-    Next.TrimStartAndEndInline();
-    if (Next.IsEmpty())
-    {
-        TrySpeakNext();
-        return;
-    }
-
-    bTtsBusy = true;
-    Tts->Speak(Next);
-}
-
-bool UNPCDialogueComponent::IsSentenceEnd(TCHAR C)
-{
-    return C == TEXT('.') || C == TEXT('?') || C == TEXT('!');
-}
-
-bool UNPCDialogueComponent::IsSoftBreak(TCHAR C)
-{
-    return C == TEXT(';') || C == TEXT(':') || C == TEXT('\n') || C == TEXT('\r') || C == TEXT('\t') || (C == TEXT(',') );
-}
-
-bool UNPCDialogueComponent::IsWhitespace(const TCHAR C)
-{
-	return C == TEXT(' ') || C == TEXT('\n') || C == TEXT('\r') || C == TEXT('\t');
-}
-
-int32 UNPCDialogueComponent::FindSplitIndex(bool bForceFlush) const
-{
-    const int32 BufferLen = AssistantBuffer.Len();
-    if (BufferLen == 0) 
-    	return -1;
-
-    const int32 SearchEnd = FMath::Min(BufferLen, TTS_MaxChars);
-
-    auto IsBoundaryOK = [&](const int32 I) -> bool
-    {
-        if (I < 0 || I >= SearchEnd) 
-        	return false;
-    	
-        const TCHAR C = AssistantBuffer[I];
-
-        const bool bHard = IsSentenceEnd(C);
-        const bool bSoft = !bHard && IsSoftBreak(C);
-
-        if (!bHard && !bSoft) 
-        	return false;
-
-        // require whitespace/end after boundary if possible (avoid splitting "Mr.Smith")
-        if (I + 1 < BufferLen)
-        {
-            const TCHAR NextChar = AssistantBuffer[I + 1];
-            if (!(NextChar == TEXT(' ') || NextChar == TEXT('\n') || NextChar == TEXT('\r') || NextChar == TEXT('\t')))
-            {
-                return false;
-            }
-        }
-        return true;
-    };
-
-    if (BufferLen >= TTS_MinChars)
-    {
-	    int32 BestScore = INT_MAX;
-	    int32 Best = -1;
-	    for (int32 I = 0; I < SearchEnd; ++I)
-        {
-            if (!IsBoundaryOK(I)) 
-            	continue;
-        	
-            const int32 Candidate = I + 1;
-            if (Candidate < TTS_MinChars)
-            	continue;
-
-            const int32 Score = FMath::Abs(Candidate - TTS_TargetChars);
-            if (Score < BestScore)
-            {
-                BestScore = Score;
-                Best = Candidate;
-            }
-        }
-        if (Best > 0) 
-        	return Best;
-    }
-
-    // Hard cut if buffer too long: split on last whitespace before MaxChars
-    if (BufferLen >= TTS_MaxChars)
-    {
-        for (int32 I = SearchEnd - 1; I > 0; --I)
-        {
-            const TCHAR C = AssistantBuffer[I];
-            if (IsWhitespace(C))
-            {
-                return I + 1;
-            }
-        }
-        return SearchEnd;
-    }
-
-    if (bForceFlush)
-    {
-        return BufferLen;
-    }
-
-    return -1;
-}
-
-void UNPCDialogueComponent::EnqueueSegmentsFromBuffer(bool bForceFlush)
-{
-	int32 MaxRuns = 100000;
-    while (--MaxRuns > 0)
-    {
-        const int32 Split = FindSplitIndex(bForceFlush);
-        if (Split <= 0)
-        	break;
-
-        FString Chunk = AssistantBuffer.Left(Split);
-        AssistantBuffer = AssistantBuffer.Mid(Split);
-
-        Chunk.TrimStartAndEndInline();
-        AssistantBuffer.TrimStartInline();
-
-        if (!Chunk.IsEmpty())
-        {
-            SegmentQueue.Add(Chunk);
-        }
-    }
-	check(MaxRuns > 0);
 }

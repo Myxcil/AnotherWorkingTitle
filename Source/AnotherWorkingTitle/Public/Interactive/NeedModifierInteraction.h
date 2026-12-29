@@ -35,9 +35,10 @@ public:
 	virtual bool TickInteraction_Implementation(ASettlerCharacter* SettlerCharacter, float DeltaTime) override;
 	
 	//--------------------------------------------------------------------------------------------------------------------------------------------------------
-	float StartInteraction(ASettlerCharacter* Settler);
+	bool StartInteraction(ASettlerCharacter* Settler);
 	void StopInteraction();
 	bool IsInteracting() const { return CurrentUser.IsValid();}
+	bool IsUsedBy(const ASettlerCharacter* Settler) const { return Settler && CurrentUser.Get() == Settler; }
 	
 	//--------------------------------------------------------------------------------------------------------------------------------------------------------
 	virtual void Tick(float DeltaSeconds) override;

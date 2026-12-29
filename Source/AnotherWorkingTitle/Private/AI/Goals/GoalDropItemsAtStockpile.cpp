@@ -11,7 +11,7 @@
 #include "Inventory/Stockpile.h"
 
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
-float UGoalDropItemsAtStockpile::Evaluate(IAgent& Agent) const
+float UGoalDropItemsAtStockpile::EvaluatePriority(IAgent& Agent) const
 {
 	if (Agent.HasMood(MOOD_3(EAgentMood::Stressed, EAgentMood::Afraid, EAgentMood::Angry)))
 		return 0;
