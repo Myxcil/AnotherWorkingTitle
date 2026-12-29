@@ -8,7 +8,6 @@
 #include "NPCDialogueComponent.generated.h"
 
 class UGOAPAgentComponent;
-class UNeedsComponent;
 class USocialComponent;
 
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -79,27 +78,12 @@ protected:
 
 private:
 	//----------------------------------------------------------------------------------------------------------------------------------------------------
-	struct FWorldSnapshot
-	{
-		FString	Mood;
-		FString	Relationship;
-		FString Need;
-		FString Goal;
-	};
-	
-	//----------------------------------------------------------------------------------------------------------------------------------------------------
 	UDialogueLLMService* GetService() const;
 	void PruneHistoryIfNeeded();
 	TArray<FDialogueMessage> BuildMessagesForRequest(const FString& PlayerText) const;
-	
-	void TakeWorldSnapshot(FWorldSnapshot& Snapshot) const;
 	FString GenerateUserMessage(const FString& PlayerText) const;
 
 	//----------------------------------------------------------------------------------------------------------------------------------------------------
-	UPROPERTY(Transient)
-	TObjectPtr<USocialComponent> Social = nullptr;
-	UPROPERTY(Transient)
-	TObjectPtr<UNeedsComponent> Needs = nullptr;
 	UPROPERTY(Transient)
 	TObjectPtr<UGOAPAgentComponent> Agent = nullptr;
 	UPROPERTY(Transient)

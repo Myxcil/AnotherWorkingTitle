@@ -5,8 +5,8 @@
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
 #include "AI/DialogueFacts.h"
+#include "AI/DialogueMood.h"
 #include "AI/GOAPAgentComponent.h"
-#include "Settlers/NeedsComponent.h"
 #include "Settlers/SettlerCharacter.h"
 #include "Settlers/SocialComponent.h"
 
@@ -31,10 +31,6 @@ void UNPCDialogueComponent::BeginPlay()
 	const AActor* Owner = GetOwner();
 	check(Owner);
 	
-	Social = Owner->GetComponentByClass<USocialComponent>();
-	check(Social);
-	Needs = Owner->GetComponentByClass<UNeedsComponent>();
-	check(Needs);
 	Agent = Owner->GetComponentByClass<UGOAPAgentComponent>();
 	check(Agent);
 
@@ -193,26 +189,6 @@ void UNPCDialogueComponent::PruneHistoryIfNeeded()
 }
 
 //--------------------------------------------------------------------------------------------------------------------------------------------------------
-void UNPCDialogueComponent::TakeWorldSnapshot(FWorldSnapshot& Snapshot) const
-{
-	Social->QueryEmotionalState(Snapshot.Mood);
-	Snapshot.Mood.TrimStartAndEndInline();
-	
-	Social->QueryRelationship(Snapshot.Relationship, PlayerSocial);
-	Snapshot.Relationship.TrimStartAndEndInline();
-	
-	Needs->QueryState(Snapshot.Need);
-	Snapshot.Need.TrimStartAndEndInline();
-	if (Snapshot.Need.IsEmpty())
-	{
-		Snapshot.Need = TEXT("none");
-	}	
-	
-	Agent->QueryState(Snapshot.Goal);
-	Snapshot.Goal.TrimStartAndEndInline();
-}
-
-//--------------------------------------------------------------------------------------------------------------------------------------------------------
 FString UNPCDialogueComponent::GenerateUserMessage(const FString& PlayerText) const
 {
 	FString Result;
@@ -220,17 +196,19 @@ FString UNPCDialogueComponent::GenerateUserMessage(const FString& PlayerText) co
 	if (const ASettlerCharacter* Speaker = Cast<ASettlerCharacter>(GetOwner()))
 	{
 		const ASettlerCharacter* Listener = PlayerSocial ? Cast<ASettlerCharacter>(PlayerSocial->GetOwner()) : nullptr;
+		
+		FString CurrentGoal;
+		Agent->QueryState(CurrentGoal);
+		CurrentGoal.RemoveFromEnd(TEXT("."));
+		
 		Result.Append(TEXT("[Everything you know right now]\n"));
 		Result.Append(FDialogueFacts::Describe(*Speaker, Listener));
+		Result.Appendf(TEXT("- What you were doing until now: %s\n"), *CurrentGoal);
+		
+		// Close to the end, that's where it has the most influence on the answer
+		Result.Append(TEXT("\n[How you feel right now]\n"));
+		Result.Append(FDialogueMood::Describe(*Speaker, Listener));
 	}
-	
-	FWorldSnapshot Snapshot;
-	TakeWorldSnapshot(Snapshot);
-	Result.Append(TEXT("\n[How you are right now]\n"));
-	Result.Appendf(TEXT("- Need: %s\n"), *Snapshot.Need);
-	Result.Appendf(TEXT("- Mood: %s\n"), *Snapshot.Mood);
-	Result.Appendf(TEXT("- Feeling toward the person you are talking to: %s\n"), *Snapshot.Relationship);
-	Result.Appendf(TEXT("- What you were doing: %s\n"), *Snapshot.Goal);
 	
 	Result.Append(TEXT("\n[They say to you]\n"));
 	Result.Append(PlayerText);

@@ -67,13 +67,13 @@ namespace
 FString FDialogueFacts::Describe(const ASettlerCharacter& Speaker, const ASettlerCharacter* Listener)
 {
 	FString Result;
-	DescribePeople(Result, Speaker, Listener);
-	DescribeBuildings(Result);
-	DescribeResources(Result, Speaker);
 	if (const UWorld* World = Speaker.GetWorld())
 	{
 		DescribeTime(Result, *World);
 	}
+	DescribePeople(Result, Speaker, Listener);
+	DescribeBuildings(Result);
+	DescribeResources(Result, Speaker);
 	return Result;
 }
 
@@ -265,18 +265,18 @@ void FDialogueFacts::DescribeTime(FString& Out, const UWorld& World)
 		return;
 	
 	const float Hour = GameTime->GetNormalizedGameTime() * 24.0f;
-	const TCHAR* TimeOfDay = TEXT("night");
+	const TCHAR* TimeOfDay = TEXT("It is night, dark outside and the sun is gone");
 	if (Hour >= 5.0f && Hour < 11.0f)
 	{
-		TimeOfDay = TEXT("morning");
+		TimeOfDay = TEXT("It is morning");
 	}
 	else if (Hour >= 11.0f && Hour < 17.0f)
 	{
-		TimeOfDay = TEXT("daytime");
+		TimeOfDay = TEXT("It is the middle of the day");
 	}
 	else if (Hour >= 17.0f && Hour < 22.0f)
 	{
-		TimeOfDay = TEXT("evening");
+		TimeOfDay = TEXT("It is evening, the day is almost over");
 	}
-	Out.Appendf(TEXT("- Time of day: %s\n"), TimeOfDay);
+	Out.Appendf(TEXT("- %s\n"), TimeOfDay);
 }
